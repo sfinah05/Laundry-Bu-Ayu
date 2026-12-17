@@ -192,7 +192,7 @@
             Cek
           </button>
         </form>
-        <div class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+        <div id="quickNotaExamples" class="mt-2.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
           <span>Contoh nota:</span>
           <button type="button" data-quick-nota="LBA-001" class="quick-nota-btn px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">LBA-001</button>
           <button type="button" data-quick-nota="LBA-002" class="quick-nota-btn px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium">LBA-002</button>
@@ -289,6 +289,10 @@
           <button id="copyWaMessageBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 transition">
             <i data-lucide="copy" class="w-3.5 h-3.5"></i>
             <span>Salin Pesan WA</span>
+          </button>
+          <button id="sendWaMessageBtn" type="button" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition">
+            <i data-lucide="send" class="w-3.5 h-3.5"></i>
+            <span>Kirim via WhatsApp</span>
           </button>
         </div>
       </div>
@@ -422,6 +426,76 @@
     let searchQuery = '';
     let priceListVisible = true;
     let toastTimeout = null;
+
+    const PUBLIC_SITE_URL = 'https://tourmaline-rugelach-b7be3f.netlify.app/';
+
+    function escapeHtml(value) {
+      return String(value ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function toBase64Url(text) {
+      const bytes = new TextEncoder().encode(text);
+      let binary = '';
+      bytes.forEach(b => { binary += String.fromCharCode(b); });
+      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function fromBase64Url(encoded) {
+      const padded = encoded.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((encoded.length + 3) % 4);
+      const binary = atob(padded);
+      const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+      return new TextDecoder().decode(bytes);
+    }
+
+    // Data pesanan disisipkan ke link agar pelanggan di perangkat lain tetap bisa melihat proses laundry.
+    function buildCustomerLink(order) {
+      const payload = {
+        i: order.id,
+        n: order.customerName,
+        s: order.service,
+        q: order.quantity,
+        u: order.unit,
+        t: order.total,
+        st: order.status,
+        p: order.paymentStatus,
+        at: Date.now()
+      };
+      return `${PUBLIC_SITE_URL}?nota=${encodeURIComponent(order.id)}&d=${toBase64Url(JSON.stringify(payload))}`;
+    }
+
+    function parseOrderFromLink(encoded) {
+      try {
+        const data = JSON.parse(fromBase64Url(encoded));
+        if (!data || typeof data !== 'object') return null;
+        if (typeof data.i !== 'string' || !/^[A-Z0-9-]{1,20}$/i.test(data.i)) return null;
+        if (!STATUS_STEPS.includes(data.st)) return null;
+        return {
+          id: data.i.toUpperCase(),
+          customerName: String(data.n || '').slice(0, 80),
+          phone: '',
+          service: String(data.s || '').slice(0, 80),
+          quantity: Number(data.q) || 0,
+          unit: String(data.u || '').slice(0, 20),
+          total: Number(data.t) || 0,
+          status: data.st,
+          paymentStatus: data.p === 'Lunas' ? 'Lunas' : 'Belum Lunas',
+          updatedAt: Number(data.at) || null
+        };
+      } catch (err) {
+        return null;
+      }
+    }
+
+    function toWhatsAppNumber(phone) {
+      let digits = String(phone || '').replace(/\D/g, '');
+      if (digits.startsWith('0')) digits = '62' + digits.slice(1);
+      return digits;
+    }
 
     function formatRupiah(amount) {
       const safeNum = Number(amount) || 0;
@@ -619,7 +693,7 @@
       if (!found) {
         container.innerHTML = `
           <div class="bg-white rounded-2xl border border-rose-200 p-5 text-center shadow-sm">
-            <p class="text-sm font-semibold text-rose-700">Nota "${cleanCode}" tidak ditemukan.</p>
+            <p class="text-sm font-semibold text-rose-700">Nota "${escapeHtml(cleanCode)}" tidak ditemukan.</p>
             <p class="text-xs text-slate-500 mt-1">Periksa kembali nomor nota atau coba LBA-001.</p>
           </div>
         `;
@@ -637,20 +711,25 @@
         `;
       }).join('');
 
+      const updatedHtml = found.updatedAt
+        ? `<p class="text-[11px] text-slate-500 mt-2">Status per ${escapeHtml(new Date(found.updatedAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }))}</p>`
+        : '';
+
       container.innerHTML = `
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div class="flex items-start justify-between gap-2">
             <div>
-              <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">${found.id}</span>
-              <h3 class="text-lg font-bold text-slate-900 mt-1.5">${found.customerName}</h3>
-              <p class="text-xs text-slate-500">${found.service} • ${found.quantity} ${found.unit}</p>
+              <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">${escapeHtml(found.id)}</span>
+              <h3 class="text-lg font-bold text-slate-900 mt-1.5">${escapeHtml(found.customerName)}</h3>
+              <p class="text-xs text-slate-500">${escapeHtml(found.service)} • ${escapeHtml(found.quantity)} ${escapeHtml(found.unit)}</p>
             </div>
-            <span class="px-2.5 py-1 rounded-full text-xs font-semibold ${getPaymentBadgeClass(found.paymentStatus)}">${found.paymentStatus}</span>
+            <span class="px-2.5 py-1 rounded-full text-xs font-semibold ${getPaymentBadgeClass(found.paymentStatus)}">${escapeHtml(found.paymentStatus)}</span>
           </div>
 
           <div class="bg-slate-50 rounded-xl p-3.5 border border-slate-100">
             <p class="text-xs font-semibold text-slate-700 mb-1">Progres Cucian</p>
             <div>${stepsHtml}</div>
+            ${updatedHtml}
           </div>
 
           <div class="flex items-center justify-between pt-2 border-t border-slate-100">
@@ -700,18 +779,47 @@
         `• Layanan: ${order.service} (${order.quantity} ${order.unit})`,
         `• Status Saat Ini: *${order.status}*`,
         `• Total Biaya: *${formatRupiah(order.total)}* (${order.paymentStatus})`,
+        ``,
+        `Pantau proses laundry Anda di sini:`,
+        buildCustomerLink(order),
+        ``,
         `Terima kasih telah mempercayakan cucian Anda kepada Laundry Bu Ayu.`
       ].join('\n');
 
       document.getElementById('waBotTargetInfo').textContent = `Penerima: ${order.customerName} (${order.phone}) • Nota ${order.id}`;
       document.getElementById('waBotMessageText').value = msg;
+      document.getElementById('waBotModal').setAttribute('data-wa-phone', toWhatsAppNumber(order.phone));
       document.getElementById('waBotModal').classList.remove('hidden');
+    }
+
+    function showCustomerView(notaCode) {
+      document.getElementById('adminDashboardView').classList.add('hidden');
+      document.getElementById('customerStatusView').classList.remove('hidden');
+      document.getElementById('customerNotaInput').value = notaCode;
+      renderCustomerReceipt(notaCode);
+    }
+
+    function handleIncomingCustomerLink() {
+      const params = new URLSearchParams(window.location.search);
+      const nota = (params.get('nota') || '').trim().toUpperCase();
+      if (!nota) return;
+
+      const linked = params.get('d') ? parseOrderFromLink(params.get('d')) : null;
+      if (linked && linked.id === nota) {
+        const existingIdx = orders.findIndex(o => o.id === linked.id);
+        if (existingIdx >= 0) orders[existingIdx] = linked;
+        else orders.unshift(linked);
+      }
+
+      document.getElementById('backToAdminBtn').classList.add('hidden');
+      document.getElementById('quickNotaExamples').classList.add('hidden');
+      showCustomerView(nota);
     }
 
     function openShareModal(orderId) {
       const order = orders.find(o => o.id === orderId);
       if (!order) return;
-      const link = `https://tourmaline-rugelach-b7be3f.netlify.app/?nota=${encodeURIComponent(order.id)}`;
+      const link = buildCustomerLink(order);
       document.getElementById('shareLinkInput').value = link;
       document.getElementById('shareLinkModal').classList.remove('hidden');
     }
@@ -741,11 +849,7 @@
 
       // Navigasi Portal Pelanggan <-> Dashboard Admin
       document.getElementById('openCustomerPortalBtn').addEventListener('click', () => {
-        document.getElementById('adminDashboardView').classList.add('hidden');
-        document.getElementById('customerStatusView').classList.remove('hidden');
-        const currentInput = document.getElementById('customerNotaInput').value || 'LBA-001';
-        document.getElementById('customerNotaInput').value = currentInput;
-        renderCustomerReceipt(currentInput);
+        showCustomerView(document.getElementById('customerNotaInput').value || 'LBA-001');
       });
 
       document.getElementById('backToAdminBtn').addEventListener('click', () => {
@@ -876,6 +980,12 @@
         const text = document.getElementById('waBotMessageText').value;
         copyTextFallback(text, 'Pesan WA Bot berhasil disalin.');
       });
+      document.getElementById('sendWaMessageBtn').addEventListener('click', () => {
+        const text = document.getElementById('waBotMessageText').value;
+        const phone = document.getElementById('waBotModal').getAttribute('data-wa-phone') || '';
+        const url = `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+        window.open(url, '_blank', 'noopener');
+      });
 
       // Modal Bagikan Link
       document.getElementById('closeShareLinkModalBtn').addEventListener('click', () => {
@@ -891,6 +1001,7 @@
       initEvents();
       renderPriceCatalog();
       renderOrders();
+      handleIncomingCustomerLink();
       if (window.lucide && typeof window.lucide.createIcons === 'function') {
         window.lucide.createIcons();
       }
